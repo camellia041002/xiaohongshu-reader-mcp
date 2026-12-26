@@ -1,0 +1,50 @@
+name: Check installation
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start as a new user
+        run: sh deploy.sh
+      - name: Check OCR, MCP and health in the running container
+        run: |
+          set -eu
+          docker compose exec -T reader node setup.mjs --check
+          curl -fsS http://127.0.0.1:8787/health
+          set -a
+          . ./.env
+          set +a
+          curl -fsS http://127.0.0.1:8787/mcp -H "Authorization: Bearer $XHS_API_KEY" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | grep -q xhs_read
+      - if: always()
+        run: docker compose down || true
+  local:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install and test
+        shell: pwsh
+        run: |
+          $env:XHS_PYTHON=(Get-Command python).Source
+          node setup.mjs
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          node --test
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          .\.venv-ocr\Scripts\python.exe -B -m unittest test_image_ocr

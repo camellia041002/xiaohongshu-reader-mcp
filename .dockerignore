@@ -1,0 +1,10 @@
+**
+!*.mjs
+!image_ocr.py
+!requirements.txt
+!vendor
+!vendor/**
+!LICENSE
+!THIRD_PARTY.md
+!Dockerfile
+*.test.mjs

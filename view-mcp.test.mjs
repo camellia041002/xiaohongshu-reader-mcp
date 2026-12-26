@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { dispatch, viewImages } from "./view-mcp.mjs";
+
+const url = "https://xhslink.com/o/example";
+const pic = {url:"https://sns-webpic-qc.xhscdn.com/private"};
+const reply = {id:"r",pictures:[pic]};
+const root = {id:"m",pictures:[pic],replies:[reply,reply]};
+const load = async () => ({state:{noteData:{data:{
+  noteData:{imageList:[pic,pic,pic]}, commentData:{comments:[root,root],commentCount:9},
+}}}});
+const render = async (jobs, options) => {
+  assert.equal(options.preview,true);
+  return jobs.map(() => ({jpeg:"/9j/2Q=="}));
+};
+
+test("advertises exactly one read-only image tool and handles standard requests",async () => {
+  const rpc = (method,params) => dispatch({id:8,jsonrpc:"2.0",method,params});
+  const init = await rpc("initialize",{protocolVersion:"2025-03-26"});
+  assert.equal(init.result.protocolVersion,"2025-03-26");
+  const {tools} = (await rpc("tools/list")).result;
+  assert.deepEqual(tools.map(t=>t.name),["xhs_read"]);
+  assert.equal(tools[0].annotations.readOnlyHint,true);
+  assert.equal((await rpc("tools/call",{name:"bad"})).error.code,-32602);
+  assert.equal(await dispatch({jsonrpc:"2.0",method:"notifications/initialized"}),null);
+});
+
+test("images work without any text or OCR and no CDN URLs leak",async () => {
+  const result = await viewImages({url,source:"post",count:2},load,render);
+  assert.equal(result.isError,false);
+  assert.deepEqual(result.content.map(b=>b.type),["text","text","image","text","image","text"]);
+  assert.equal(result.content[2].mimeType,"image/jpeg");
+  assert.match(result.content.at(-1).text,/另有 1 张/);
+  assert.doesNotMatch(JSON.stringify(result),/xhscdn|private/);
+});
+
+test("comments and replies keep their own numbering, without invisible duplicates",async () => {
+  const {content} = await viewImages({url,source:"comments",count:2},load,render);
+  assert.match(content[0].text,/评论可能未显示完全/);
+  assert.match(content[1].text,/评论 1 图 1/);
+  assert.match(content[3].text,/评论 1 回复 1 图 1/);
+  assert.equal(content.length,5);
+  const out = await viewImages({url,source:"comments",start:3},load,render);
+  assert.match(out.content[0].text,/超出/);
+});
+
+test("bad URLs, sources, optional properties and counts fail without fetching",async () => {
+  let seen=0;
+  for (const args of [{url:"https://example.org/"},{url,source:"private"},{url,start:0},
+      {url,count:5},{url,count:1.5},{url,path:"/tmp"},{url:"https://user@xhslink.com/a"}]) {
+    assert.equal((await viewImages(args,async()=>{seen++;})).isError,true);
+  }
+  assert.equal(seen,0);
+});
+
+test("mixed failures preserve good images and errors do not expose input",async () => {
+  const mixed = await viewImages({url,source:"all",start:3,count:2},load,async()=>[{status:"timeout"},{jpeg:"ok"}]);
+  assert.equal(mixed.isError,false);
+  assert.match(mixed.content[1].text,/超时/);
+  assert.match(mixed.content[2].text,/评论 1 图 1/);
+  const failure = await viewImages({url},async()=>{throw new Error("private");});
+  assert.equal(failure.isError,true);
+  assert.doesNotMatch(JSON.stringify(failure),/private/);
+});
+
+test("bare link is text only, even for blank images or unexpected JPEG fields",async () => {
+  let calls = 0;
+  const combined = async (jobs, options) => {
+    calls++;
+    assert.equal(options.preview, false);
+    assert.deepEqual(jobs.map(j=>j.label),["正文图 1","正文图 2","正文图 3"]);
+    return [{jpeg:"a",status:"ok",text:"左边一句\n右边一句"}, {status:"unavailable"}, {jpeg:"b",status:"blank"}];
+  };
+  const reply = await viewImages({url, count:3},load,combined);
+  assert.equal(calls,1);
+  assert.deepEqual(reply.content.map(b=>b.type),["text"]);
+  const lines=reply.content.map(b=>b.text||"").join("\n");
+  assert.match(lines,/不代表真实身份/);
+  assert.match(lines,/左边一句\n│ 右边一句/);
+  assert.match(lines,/【正文图 2】\n│ 图片不可用/);
+  assert.match(lines,/【正文图 3】\n│ 未识别到清晰文字/);
+  assert.match(lines,/可见评论及回复配图 2 张/);
+  assert.doesNotMatch(lines,/https:/);
+});
+
+test("six pictures are read as four plus two without repeating comments", async () => {
+  const page=async()=>({state:{noteData:{data:{noteData:{title:"测试",imageList:Array(6).fill(pic)},commentData:{comments:[]}}}}});
+  const render = async jobs => jobs.map(j=>({jpeg:j.label,status:"failed"}));
+  const first=await viewImages({url},page,render);
+  assert.deepEqual(first.content.map(b=>b.type),["text"]);
+  assert.match(first.content[0].text,/正文图 4/);
+  assert.match(first.content.at(-1).text,/start=5/);
+  const last=await viewImages({url,start:5},page,render);
+  assert.deepEqual(last.content.map(b=>b.type),["text"]);
+  assert.match(last.content[0].text,/正文图 5[\s\S]+正文图 6/);
+  assert.doesNotMatch(JSON.stringify(last),/评论已读|start=7/);
+});
+
+test("a note without body pictures reads comment OCR but never sends a comment screenshot", async () => {
+  const page=async()=>({state:{noteData:{data:{noteData:{title:"无配图"},commentData:{comments:[root]}}}}});
+  let calls=0;
+  const reply=await viewImages({url},page,async(jobs,opts)=>{calls++;assert.equal(opts.preview,false);return jobs.map(()=>({text:"模拟评论",status:"ok"}));});
+  assert.equal(calls,1);
+  assert.match(reply.content[0].text,/评论 1 回复 1 图 1 · 评论配图 2/);
+  assert.deepEqual(reply.content.map(v=>v.type),["text"]);
+  assert.match(reply.content[0].text,/无配图/);
+  assert.match(reply.content[0].text,/模拟评论/);
+  assert.match(reply.content[0].text,/可见评论及回复配图 2 张/);
+});
+
+test("selecting a picture defaults to one JPEG with no OCR or repeated note",async () => {
+  for (const source of ["post","comments"]) {
+    const result=await viewImages({url,source,start:2},load,render);
+    assert.equal(result.content.filter(b=>b.type==="image").length,1);
+    assert.match(result.content[1].text,source==="post"?/正文图 2/:/评论 1 回复 1 图 1/);
+    assert.doesNotMatch(JSON.stringify(result),/OCR|评论已读/);
+  }
+});
+
+test("a single URL returns the original caption and code-switching without a translation pass",async()=>{
+  const page=async()=>({state:{noteData:{data:{noteData:{desc:"我好开心",imageList:[pic]}}}}});
+  const mixed="〔左侧〕周末去看展吗？\n〔右侧〕这个安排很 nice！\n〔左侧〕Nice to meet you.";
+  const res=await viewImages({url},page,async(jobs,opts)=>{
+    assert.equal(opts.preview,false);
+    return [{status:"ok",text:mixed}];
+  });
+  assert.equal(res.content.length,1);
+  assert.equal(res.content[0].type,"text");
+  assert.match(res.content[0].text,/我好开心/);
+  for(const line of mixed.split("\n")) assert.ok(res.content[0].text.includes(line));
+  const meta=await dispatch({jsonrpc:"2.0",id:2,method:"tools/list"});
+  assert.match(meta.result.tools[0].description,/保留原文.*只有用户要求才翻译/);
+});

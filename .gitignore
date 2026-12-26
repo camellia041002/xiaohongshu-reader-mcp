@@ -1,0 +1,10 @@
+.venv*/
+node_modules/
+__pycache__/
+*.pyc
+.env*
+mcp.local.json
+dist/
+*.log
+*.zip
+.DS_Store
