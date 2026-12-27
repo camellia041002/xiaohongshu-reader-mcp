@@ -20,6 +20,8 @@ test("advertises exactly one read-only image tool and handles standard requests"
   assert.equal(init.result.protocolVersion,"2025-03-26");
   const {tools} = (await rpc("tools/list")).result;
   assert.deepEqual(tools.map(t=>t.name),["xhs_read"]);
+  assert.equal(tools[0].inputSchema.properties.source.default,"note");
+  assert.match(tools[0].description,/影响判断.*可以主动挑相关的图/);
   assert.equal(tools[0].annotations.readOnlyHint,true);
   assert.equal((await rpc("tools/call",{name:"bad"})).error.code,-32602);
   assert.equal(await dispatch({jsonrpc:"2.0",method:"notifications/initialized"}),null);

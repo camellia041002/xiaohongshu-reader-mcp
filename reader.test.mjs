@@ -61,7 +61,10 @@ test("HTTP and MCP share a reader with authentication, limits and no browsing fr
   }
   assert.equal((await post("/mcp",{jsonrpc:"2.0",method:"notifications/initialized"})).status,202);
   assert.equal((await post("/mcp",{},{"mcp-protocol-version":"bad"})).status,400);
-  assert.equal((await (await rpc("tools/list")).json()).result.tools[0].name,"xhs_read");
+  const [tool] = (await (await rpc("tools/list")).json()).result.tools;
+  assert.equal(tool.name,"xhs_read");
+  assert.equal(tool.inputSchema.properties.source.default,"note");
+  assert.match(tool.description,/影响判断.*可以主动挑相关的图/);
   assert.equal((await (await rpc("tools/call",{name:"xhs_read",arguments:{url:"example"}})).json()).result.content[0].text,"example");
   assert.equal((await post("/read",{source:"post"})).status,400);
   assert.deepEqual(await (await post("/read",{url:"example"})).json(),{ok:true,text:"example",coverage:{read:1,total:2}});
