@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {randomBytes} from "node:crypto";
 import {readerServer} from "./http.mjs";
+import {viewImages} from "./view-mcp.mjs";
 import {formatComments,fetchAllowedPage} from "./server.mjs";
 
 test("page order is preserved without a 10 or 20 comment cap",()=>{
@@ -68,4 +69,78 @@ test("HTTP and MCP share a reader with authentication, limits and no browsing fr
   assert.equal((await (await rpc("tools/call",{name:"xhs_read",arguments:{url:"example"}})).json()).result.content[0].text,"example");
   assert.equal((await post("/read",{source:"post"})).status,400);
   assert.deepEqual(await (await post("/read",{url:"example"})).json(),{ok:true,text:"example",coverage:{read:1,total:2}});
+});
+
+test("optional private MCP link is off by default and cannot replace API authentication",async t=>{
+  const key=randomBytes(32).toString("hex");
+  const id=randomBytes(32).toString("hex");
+  for (const bad of ["weak",key," ".repeat(64)]) assert.throws(()=>readerServer(key,undefined,bad));
+  const path="/chatgpt/"+id+"/mcp";
+  for (const mode of [undefined,id]) {
+    const srv=readerServer(key,undefined,mode);
+    await new Promise(resolve=>srv.listen(0,"127.0.0.1",resolve));
+    t.after(()=>srv.close());
+    const request=(route,headers={},method="POST")=>fetch("http://127.0.0.1:"+srv.address().port+route,{
+      method,headers:{"content-type":"application/json",...headers},
+      body:method==="POST"?JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"}):undefined
+    });
+    const reply=await request(path);
+    assert.equal(reply.status,mode?200:404);
+    const data=await reply.text();
+    assert(!data.includes(key) && !data.includes(id));
+    if(mode) {
+      assert.equal(JSON.parse(data).result.tools[0].name,"xhs_read");
+      assert.equal((await request(path,{},"GET")).status,405);
+      assert.equal((await request(path,{"mcp-protocol-version":"invalid"})).status,400);
+      assert.equal((await request(path,{origin:"https://example.com"})).status,403);
+    }
+    for (const invalid of [path+"?test",path+"/",path.replace(id,key),path.replace("/mcp","/read")])
+      assert.equal((await request(invalid)).status,404);
+    for (const route of ["/mcp","/read"]) {
+      assert.equal((await request(route)).status,401);
+      assert.equal((await request(route,{authorization:"Bearer "+id})).status,401);
+    }
+  }
+});
+
+test("personal HTTP MCP returns OCR first and one selected image for post and reply",async t=>{
+  const id=randomBytes(32).toString("hex");
+  const url="https://xhslink.com/o/sample";
+  const pic={url:"https://sns-webpic-qc.xhscdn.com/example"};
+  const calls=[];
+  const load=async value=>{
+    assert.equal(value,url);
+    return {state:{noteData:{data:{noteData:{imageList:[pic,pic]},
+      commentData:{comments:[{id:"a",replies:[{id:"b",pictures:[pic]}]}]}}}}};
+  };
+  const render=async (jobs,{preview})=>{
+    calls.push([jobs.length,preview]);
+    return jobs.map(()=>preview?{jpeg:"/9j/2Q=="}:{text:"明天吃火锅",status:"ok",jpeg:"not-for-text"});
+  };
+  const server=readerServer(randomBytes(32).toString("hex"),args=>viewImages(args,load,render),id);
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>server.close());
+  const rpc=async args=>{
+    const response=await fetch("http://127.0.0.1:"+server.address().port+"/chatgpt/"+id+"/mcp",{
+      method:"POST",headers:{"content-type":"application/json",accept:"application/json, text/event-stream"},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"xhs_read",arguments:args}})
+    });
+    assert.equal(response.status,200);
+    return (await response.json()).result;
+  };
+  const normal=await rpc({url});
+  assert.deepEqual(normal.content.map(v=>v.type),["text"]);
+  assert.match(normal.content[0].text,/可以主动挑相关的图[\s\S]*明天吃火锅/);
+  assert.doesNotMatch(JSON.stringify(normal),/not-for-text/);
+  for (const [source,start,label] of [["post",2,/正文图 2/],["comments",1,/评论 1 回复 1 图 1/]]) {
+    const image=await rpc({url,source,start});
+    const compat=await rpc({url:url+"#xhs-"+source+"-"+start});
+    assert.deepEqual(compat,image);
+    assert.equal(image.content.filter(c=>c.type==="image"&&c.mimeType==="image/jpeg").length,1);
+    assert.match(image.content[1].text,label);
+  }
+  for (const bad of [{url:url+"#xhs-post-2",source:"comments"},{url:url+"#xhs-comments-0"},
+    {url:url+"#xhs-post-90000"},{url:"https://example.com/#xhs-post-1"}])
+    assert.equal((await rpc(bad)).isError,true);
+  assert.deepEqual(calls,[[3,false],[1,true],[1,true],[1,true],[1,true]]);
 });

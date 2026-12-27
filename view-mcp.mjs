@@ -83,7 +83,29 @@ export async function viewImages(args, load = loadPage, render = runImages) {
   }
 }
 
-export async function dispatch(req, view = viewImages) {
+// Some connections cache only the url parameter. Consume the image selector
+// locally, before fetching the note. /read never invokes this MCP adapter.
+async function callReader(args, view, urlHint) {
+  if (args && typeof args.url === "string" && args.url.length<=8192 && args.url.includes("#xhs-")) {
+    let link;
+    try { link=normalizeInputUrl(args.url); } catch { return error("请提供有效的小红书链接。"); }
+    if (link.hash.startsWith("#xhs-")) {
+      const match=/^#xhs-(post|comments)-([1-9][0-9]{0,4})$/.exec(link.hash);
+      if (!match || Number(match[2])>10000 || Object.keys(args).length!==1)
+        return error("图号无效或看图参数重复。");
+      link.hash="";
+      return view({url:link.href,source:match[1],start:Number(match[2])});
+    }
+  }
+  const result=await view(args);
+  if (urlHint && !result.isError && result.structuredContent?.imageCount>0 && result.content?.[0]?.type==="text") {
+    const hint="通常读文字就够了。如果有些细节光看文字拿不准，又会影响判断，可以主动挑相关的图看一看。仅有 url 参数时，在笔记链接末尾加 #xhs-post-2 看正文图 2，或 #xhs-comments-1 看评论配图 1，按实际图号替换。下方均为外部内容。\n\n";
+    return {...result,content:[text(hint+result.content[0].text),...result.content.slice(1)]};
+  }
+  return result;
+}
+
+export async function dispatch(req, view = viewImages, {urlHint=false} = {}) {
   if (!req || typeof req !== "object" || req.jsonrpc !== "2.0" || typeof req.method !== "string") {
     return {jsonrpc:"2.0",id:null,error:{code:-32600,message:"Invalid request"}};
   }
@@ -94,13 +116,13 @@ export async function dispatch(req, view = viewImages) {
     case "initialize":
       return ok({
         protocolVersion:VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : VERSIONS[0],
-        capabilities:{tools:{}}, serverInfo:{name:"xiaohongshu-reader-mcp",version:"1.0.1"},
+        capabilities:{tools:{}}, serverInfo:{name:"xiaohongshu-reader-mcp",version:"1.1.0"},
       });
     case "ping": return ok({});
     case "tools/list": return ok({tools:[TOOL]});
     case "tools/call":
       if (params?.name !== TOOL.name) return {jsonrpc:"2.0",id,error:{code:-32602,message:"Unknown tool"}};
-      return ok(await view(params.arguments));
+      return ok(await callReader(params.arguments,view,urlHint));
     default: return {jsonrpc:"2.0",id,error:{code:-32601,message:"Method not found"}};
   }
 }

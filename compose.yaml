@@ -7,6 +7,7 @@ services:
       - "127.0.0.1:8787:8787"
     environment:
       XHS_API_KEY: ${XHS_API_KEY:?Run sh deploy.sh first}
+      XHS_CHATGPT_LINK_ID: ${XHS_CHATGPT_LINK_ID:-}
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m

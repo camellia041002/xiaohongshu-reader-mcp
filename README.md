@@ -2,11 +2,12 @@
 
 把一条小红书笔记链接发给助手，正文、可见评论和配图里的字一起读。比如，正文只有「我好开心」，配图里才写着和朋友约好明天吃火锅。小机能一起读到这两部分，不用再单独补发截图。
 
-**[下载安装包（含 OCR 模型）](https://github.com/camellia041002/xiaohongshu-reader-mcp/releases/latest) · [本机安装](#local) · [VPS 部署](#vps) · [接入 MCP 或 API](#connect) · [看懂评论数量](#comments)**
+**[下载安装包（含 OCR 模型）](https://github.com/camellia041002/xiaohongshu-reader-mcp/releases/latest) · [本机安装](#local) · [VPS 部署](#vps) · [接入 ChatGPT](#chatgpt) · [接入 MCP 或 API](#connect) · [看懂评论数量](#comments)**
 
 | 你想怎么用 | 选哪条路 | 需要准备 |
 | --- | --- | --- |
 | 和电脑上的助手一起用 | 本机 MCP（stdio） | Node.js 22 或 24、64 位 Python 3.12 |
+| 在 ChatGPT 中用 | [自定义 MCP](#chatgpt) | 账号有添加自定义 MCP 的权限，服务能通过 HTTPS 访问 |
 | 电脑关机后仍然可用 | 在常开的 VPS 或家用主机部署 | Docker、Docker Compose v2，能访问公开笔记 |
 | 已经有自己的程序，只需要读取结果 | 在运行程序的机器启动 HTTP 服务，调用 /read | 上面任选一种安装方式 |
 
@@ -68,9 +69,10 @@ reader.example.com {
 | --- | --- | --- |
 | 本机 MCP | 见 mcp.local.json | 支持 stdio 的助手，无需密钥 |
 | 远程 MCP | `https://reader.example.com/mcp` | 支持 Streamable HTTP 和自定义 Bearer 请求头的客户端 |
+| ChatGPT 私人连接 | [单独启用](#chatgpt) | 个人自用，连接界面没有请求头选项 |
 | 普通 JSON API | `POST https://reader.example.com/read` | 脚本、后端或已有 AI 应用 |
 
-远程两种接口都使用 `Authorization: Bearer 你自己生成的密钥`。从 `.env` 取等号右侧的值。这里的密钥只是用来访问自己的阅读器，和大模型 API Key 无关。只支持 OAuth 或不能设置请求头的客户端，无法直接按这个方法接入。服务面向后端，拒绝带 Origin 的浏览器跨站请求。
+常规 `/mcp` 和 `/read` 使用 `Authorization: Bearer 你自己生成的密钥`。从 `.env` 取 `XHS_API_KEY` 等号右侧的值。它只用于访问自己的阅读器，和大模型 API Key 无关。服务面向后端，拒绝带 Origin 的浏览器跨站请求。
 
 已按第 1 节安装的电脑，也能在同一目录直接启动 HTTP 服务，无需 Docker。以下命令在**首次、尚无 .env 时**生成密钥，之后只运行第二行。关闭终端后停止。
 
@@ -102,6 +104,32 @@ print(note["text"])
 print(note["coverage"])
 ```
 
+<a id="chatgpt"></a>
+### 用 ChatGPT 读笔记
+
+先在 ChatGPT 网页版确认账号能[添加自定义 MCP 服务器](https://developers.openai.com/api/docs/guides/custom-mcp-server)。可用性取决于账号和工作区权限，手机上能否调用以实际客户端为准。已经有支持图片的 MCP 连接时，更新服务并[刷新工具](https://developers.openai.com/plugins/deploy/connect-chatgpt)即可。
+
+如果连接界面没有自定义请求头，可以给自己单独开一个**私人链接**。它默认关闭。拿到完整链接的人都能调用这个阅读器、占用你的服务器资源。请先让反向代理、CDN 和监控对 `/chatgpt/` 关闭或脱敏路径日志。只填到自己的连接设置里，不要发进对话、截图、工单或多人共享的工作区。多人使用或有组织鉴权要求时，请用受控网关和 OAuth。
+
+1. 按[第 2 节](#vps)准备 Docker 和 HTTPS 域名，反向代理需把 `/chatgpt/` 下的完整路径原样转给阅读器。ChatGPT 云端无法访问你电脑上的 `127.0.0.1`。首次部署可以直接运行下面的命令。
+
+   ```sh
+   sh deploy.sh --chatgpt
+   ```
+
+2. 在服务器本地查看 `.env`，用 **XHS_CHATGPT_LINK_ID** 右边的值替换下方占位符，同时换成自己的域名。保留末尾的 `/mcp`。不要填 `XHS_API_KEY`。
+
+   ```text
+   https://reader.example.com/chatgpt/替换成私人链接编号/mcp
+   ```
+
+3. 在 ChatGPT 网页版进入「插件」→「＋」→「添加自定义 MCP 服务器」。填上完整地址，选择「无身份验证」（No authentication），此入口由私人链接本身控制访问。确认发现的工具为 `xhs_read`。如果工作区要求 OAuth，请遵守该要求。
+4. 在启用这个工具的对话里发一条笔记链接。默认只会收到文字。试着问「第二张图里的杯子是什么颜色」，支持图片的助手可按需查看正文图，也可查看评论和楼中楼里的图。
+
+普通部署不会自动创建私人链接。已开启后，重新部署会保留编号。要关闭，删除 `.env` 里的 `XHS_CHATGPT_LINK_ID` 整行，再执行 `sh deploy.sh`。要更换泄露的链接，删除该行后执行 `sh deploy.sh --chatgpt`，再更新 ChatGPT 里的地址。常规接口密钥保持不变。
+
+**排查**　找不到工具时检查账号权限和 HTTPS 转发。返回 401 时先看是否误填了常规 `/mcp`。返回 404 时检查私人编号、大小写、代理转发和路径结尾。能读文字却看不到图片时，检查接的是 MCP 还是只返回文字的 `/read`，并确认客户端支持图片结果。
+
 ### 图片和续读
 
 只发链接时，阅读器把正文、可见评论和配图里的文字一起返回，不会把图片放进对话。先识别正文图，再按楼层依次处理可见的主评论和楼内回复配图。外语和中英混用保留原样。
@@ -116,6 +144,8 @@ MCP 工具说明里已经写了什么时候适合看图，部署后不用另配�
 | 继续读图中文字 | 按提示传 `start`，例如 `{"start":5}`。同一链接，图片按合并顺序计数 |
 | 单看正文第 2 张实图 | MCP 传 `{"source":"post","start":2}` |
 | 单看「评论配图 1」 | MCP 传 `{"source":"comments","start":1}`，按本次页面可见的评论配图顺序计数 |
+
+有些旧连接只认识 `url`。MCP 也支持在原笔记链接末尾加 `#xhs-post-2` 选正文图 2，或 `#xhs-comments-1` 选评论配图 1。这是阅读器的选图标记，普通分享链接无需添加。已有其他片段时替换原片段，不与 `source`、`start`、`count` 混用。
 
 每批上限 4 张，`count` 可调小。单看图默认 1 张。API 仅返回文字，支持 url、start、count。返回有 `nextStart` 时可接着读，不重复整篇。续读会重新请求页面，若发生评论排序变化请核对楼层。视频只读文字和封面，识字无法认出无字画面的物体。文字可能有误，单图超过 2,000 个字符会提示截断。
 
