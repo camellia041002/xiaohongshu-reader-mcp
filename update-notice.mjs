@@ -3,6 +3,7 @@ import {join} from "node:path";
 import {homedir} from "node:os";
 
 const DAY = 86400000;
+const QUIET_PERIOD = 30 * DAY;
 const versionPattern = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 
 function newer(value, base) {
@@ -73,15 +74,20 @@ export function createUpdateCheck({
         return;
       }
       const shown = newer(previous.shown, current) ? previous.shown : current;
-      const save = async version => {
+      // Old caches only recorded the last check. Use it once as a conservative
+      // estimate. A null timestamp in a new cache means no notice was sent.
+      const last = previous.notifiedAt === undefined && previous.shown ? previous.at : previous.notifiedAt;
+      const notifiedAt = Number.isSafeInteger(last) && last <= now ? last : null;
+      const save = async (version, sentAt) => {
         const temp = join(guard,"state.tmp");
-        await writeFile(temp, JSON.stringify({at:now, shown:version}), {mode:0o600,flag:"wx"});
+        await writeFile(temp, JSON.stringify({at:now, shown:version, notifiedAt:sentAt}), {mode:0o600,flag:"wx"});
         await rename(temp,state);
       };
-      await save(shown);
+      await save(shown, notifiedAt);
       const result = select(await readJSON(request, endpoint));
       if (!result || !newer(result.version, shown)) return;
-      await save(result.version);
+      if (result.important !== true && notifiedAt !== null && now - notifiedAt < QUIET_PERIOD) return;
+      await save(result.version, now);
       return result;
     } catch {
       // An offline client, read-only cache or malformed release must not fail the tool.
@@ -95,7 +101,7 @@ export function createUpdateCheck({
   };
 }
 
-export const VERSION = "1.4.0";
+export const VERSION = "1.4.1";
 const repo = "camellia041002/xiaohongshu-reader-mcp";
 const download = "https://github.com/" + repo + "/releases/latest";
 
@@ -109,8 +115,9 @@ export function readerUpdates(options = {}) {
       const version = tag.slice(1);
       if (!release.assets.some(a => a.name === "xiaohongshu-reader-mcp-" + version + ".zip" &&
           a.state === "uploaded" && a.size > 0)) return;
-      const kind = release.body?.includes("<!-- mcp-update:important -->") ? "重要修复" : "可选更新";
-      return {version, text:"【阅读器" + kind + "】v" + VERSION + " → " + tag +
+      const important = typeof release.body === "string" && release.body.includes("<!-- mcp-update:important -->");
+      const kind = important ? "重要修复" : "可选更新";
+      return {version, important, text:"【阅读器" + kind + "】v" + VERSION + " → " + tag +
         "。可以顺便告诉对方，确认后再升级。" + download};
     },
     ...options,

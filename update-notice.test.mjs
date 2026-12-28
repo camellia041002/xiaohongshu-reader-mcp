@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {mkdtemp, readFile, rm} from "node:fs/promises";
+import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {dispatch} from "./view-mcp.mjs";
@@ -56,8 +56,40 @@ test("one safe notice with the original result, also on structured-first clients
     time+=day;
     release={...fixture("2.0.0"),body:"<!-- mcp-update:important -->"};
     assert.match((await updates()).text,/重要修复/);
-    assert.deepEqual(JSON.parse(await readFile(join(directory,"update.json"),"utf8")),{at:time,shown:"2.0.0"});
+    assert.deepEqual(JSON.parse(await readFile(join(directory,"update.json"),"utf8")),{at:time,shown:"2.0.0",notifiedAt:time});
   }
+});
+
+test("only the latest release after 30 days; important fixes reset quiet time across restarts",async t=>{
+  const directory=await cache(t);
+  const start=Date.now();
+  const run=(days,v,important=false)=>readerUpdates({directory,enabled:true,
+    clock:()=>start+days*day,request:async()=>{
+      const release=fixture(v);
+      if(important) release.body="<!-- mcp-update:important -->";
+      return Response.json(release);
+    }})();
+  assert.equal(await run(0,VERSION),undefined);
+  assert.equal((await run(1,"2.0.0")).version,"2.0.0");
+  for(let d=2;d<=30;d++) assert.equal(await run(d,"2.0."+d),undefined);
+  assert.equal((await run(31,"2.0.31")).version,"2.0.31");
+  assert.equal(await run(32,"2.0.31",true),undefined);
+  assert.equal((await run(33,"2.0.33",true)).important,true);
+  assert.equal(await run(34,"2.0.33",true),undefined);
+  assert.equal(await run(62,"2.0.34"),undefined);
+  assert.equal((await run(63,"2.0.35")).version,"2.0.35");
+  assert.equal(await run(100,"2.0.35"),undefined);
+});
+
+test("legacy cache migration preserves the last check only once",async t=>{
+  const directory=await cache(t);
+  const start=Date.now();
+  await writeFile(join(directory,"update.json"),JSON.stringify({at:start,shown:"1.4.1"}));
+  const run=d=>readerUpdates({directory,enabled:true,clock:()=>start+d*day,
+    request:async()=>Response.json(fixture())})();
+  assert.equal(await run(1),undefined);
+  assert.equal(await run(29),undefined);
+  assert.equal((await run(30)).version,"1.10.0");
 });
 
 test("simultaneous clients share a daily check across restarts",async t=>{
