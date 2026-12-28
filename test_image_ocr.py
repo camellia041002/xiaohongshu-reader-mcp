@@ -89,6 +89,10 @@ class GuardTests(unittest.TestCase):
         rows = [[[], "guess", 0.3], [[], "好" * 2600, 0.99]]
         text = recognize(None, lambda *a, **k: (rows, None))["text"]
         self.assertNotIn("guess", text)
+        self.assertEqual(text, "好" * 2600)
+        rows[1][1] = "字" * 20001
+        text = recognize(None, lambda *a, **k: (rows, None))["text"]
+        self.assertEqual(text.splitlines()[0], "字" * 20000)
         self.assertIn("已截断", text)
 
 

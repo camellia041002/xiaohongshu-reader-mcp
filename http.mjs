@@ -72,6 +72,8 @@ export function readerServer(key, read = viewImages, chatgptId = "") {
             return send(res,400,{ok:false,error:"请只传 url、start 和 count。"});
           const result = await read(body);
           const text = result.content[0].text;
+          const retry = result._meta?.["xhs-reader/retryAfter"];
+          if (retry) return send(res,429,{ok:false,error:text},{"retry-after":String(retry)});
           return result.isError ? send(res,400,{ok:false,error:text}) :
             send(res,200,{ok:true,text,...result.structuredContent});
         }

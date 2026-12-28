@@ -61,6 +61,7 @@ export async function runImages(jobs, {preview = false, timeout = process.platfo
 }
 
 const flags = {
+  changed: "图片文字或顺序已变化，或续读位置超出范围，请重新核对原帖",
   busy: "识别器忙，请稍后重试",
   timeout: "识别超时",
   blank: "未识别到清晰文字",

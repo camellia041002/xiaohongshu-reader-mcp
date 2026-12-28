@@ -85,10 +85,10 @@ test("bare link is text only, even for blank images or unexpected JPEG fields",a
   assert.doesNotMatch(lines,/https:/);
 });
 
-test("six pictures are read as four plus two without repeating comments", async () => {
+test("explicit count lets six pictures be read as four plus two without repeating comments", async () => {
   const page=async()=>({state:{noteData:{data:{noteData:{title:"测试",imageList:Array(6).fill(pic)},commentData:{comments:[]}}}}});
   const render = async jobs => jobs.map(j=>({jpeg:j.label,status:"failed"}));
-  const first=await viewImages({url},page,render);
+  const first=await viewImages({url,count:4},page,render);
   assert.deepEqual(first.content.map(b=>b.type),["text"]);
   assert.match(first.content[0].text,/正文图 4/);
   assert.match(first.content.at(-1).text,/start=5/);
@@ -123,7 +123,7 @@ test("structured-first clients see the same text, replies, OCR and next page as 
   });
   const call=async args=>(await dispatch({id:1,jsonrpc:"2.0",method:"tools/call",
     params:{name:"xhs_read",arguments:args}},read,{structured:true})).result;
-  const first=await call({url});
+  const first=await call({url,count:4});
   const next=await call({url,start:5});
   for(const r of [first,next]){
     assert.equal(r.isError,false);
@@ -167,7 +167,7 @@ test("a single URL returns the original caption and code-switching without a tra
 
 test("default MCP gives models one Markdown block, statistics stay in metadata",async()=>{
   const read = args=>viewImages(args,load,async jobs=>jobs.map(()=>({status:"ok",text:"唯一的图文"})));
-  const request = {id:1,jsonrpc:"2.0",method:"tools/call",params:{name:"xhs_read",arguments:{url}}};
+  const request = {id:1,jsonrpc:"2.0",method:"tools/call",params:{name:"xhs_read",arguments:{url,count:4}}};
   const first = (await dispatch(request,read,{structured:false})).result;
   assert.equal(first.structuredContent,undefined);
   assert.deepEqual(first.content.map(c=>c.type),["text"]);
@@ -238,4 +238,131 @@ test("numbering follows each page and the matching hint appears once with visibl
     assert.equal(text.match(/评论编号按本次读取顺序排列/g).length,1);
   }
   assert.doesNotMatch(await read([]),/评论编号按本次读取顺序排列/);
+});
+
+import {createSession} from "./illustrated.mjs";
+
+function album(n, comments = 0) {
+  const images = (kind, size) => Array.from({length:size}, (_,i) => ({url:pic.url + "/" + kind + i}));
+  return {state:{noteData:{data:{
+    noteData:{title:"图册",desc:"先读正文",imageList:images("p",n)},
+    commentData:{comments:comments ? [{id:"a",content:"楼主",replies:[
+      {id:"b",content:"接上",pictures:images("r",comments)}
+    ]}] : []}
+  }}}};
+}
+function sessionReader(load, render, clock) {
+  const reader = createSession(load,render,clock);
+  return args => viewImages(args,load,render,{reader});
+}
+
+test("ten pictures in one call, then long text only without fetching or running OCR again",async()=>{
+  let pages=0, batches=0;
+  const read=sessionReader(async address=>{
+    pages++;
+    assert.equal(address,url);
+    return album(10,1);
+  },async(jobs,{preview})=>{
+    batches++;
+    assert.equal(preview,false);
+    assert.equal(jobs.length,11);
+    return jobs.map((_,i)=>i===10 ? {status:"blank"} : {
+      status:"ok",text:"🍎".repeat(500)+"第"+(i+1)+"张"+"茶".repeat(4997)+"最后一段",jpeg:"must-not-appear"
+    });
+  });
+  const first=await read({url});
+  const t=first.content[0].text;
+  assert.equal(t.match(/🍎/gu).length,5000);
+  assert.equal(t.match(/本图还有文字未展示/g).length,10);
+  assert.match(t,/正文图 10[\s\S]*接上[\s\S]*评论配图 1[\s\S]*未识别到清晰文字/);
+  assert.doesNotMatch(JSON.stringify(first),/must-not-appear|最后一段|第9张|�/);
+  assert.equal(first.structuredContent.nextStart,undefined);
+  const ninth=first.structuredContent.moreText[8];
+  assert.equal(ninth.from,501);
+  const next=await read({url:url+ninth.fragment});
+  assert.match(next.content[0].text,/正文图 9】\n│ 第9张/);
+  assert.doesNotMatch(next.content[0].text,/## 评论区|先读正文|🍎|最后一段/);
+  const end=await read({url:url+next.structuredContent.moreText[0].fragment});
+  assert.match(end.content[0].text,/最后一段$/);
+  assert.equal(end.structuredContent.moreText,undefined);
+  assert.deepEqual([pages,batches],[1,1]);
+});
+
+test("space shared fairly, comment photos keep labels and late body images are visible",async()=>{
+  const read=sessionReader(async()=>album(18,4),async jobs=>jobs.map(()=>({status:"ok",text:"字".repeat(900)})));
+  const first=await read({url});
+  const t=first.content[0].text;
+  assert.equal(t.match(/字{250}/g).length,20);
+  assert.equal(first.structuredContent.nextStart,21);
+  assert.match(t,/正文图 18[\s\S]*## 评论区[\s\S]*评论配图 2】[\s\S]*#ocr-start-21/);
+  const more=await read({url:url+"#ocr-start-21"});
+  assert.match(more.content[0].text,/评论配图 3】[\s\S]*评论配图 4】/);
+  const last=await read({url:url+more.structuredContent.moreText.at(-1).fragment});
+  assert.match(last.content[0].text,/评论 1 回复 1 图 4 · 评论配图 4】\n│ 字{400}$/);
+  assert.doesNotMatch(last.content[0].text,/## 正文|## 评论区/);
+});
+
+test("small batches, interruption and blank results do not cause automatic previews",async()=>{
+  const calls=[];
+  const read=sessionReader(async()=>album(6),async(jobs,{preview})=>{
+    calls.push([jobs.map(j=>j.label),preview]);
+    return jobs.map((_,i)=>({status:calls.length===1 && i>=2 ? "timeout" : "blank"}));
+  });
+  const first=await read({url});
+  assert.equal(first.structuredContent.nextStart,3);
+  assert.match(first.content[0].text,/识别超时[\s\S]*#ocr-start-3/);
+  await read({url:url+"#ocr-start-3"});
+  const small=await read({url,count:1});
+  assert.match(small.content[0].text,/start=2、count=1.*#ocr-start-2-1/);
+  const second=await read({url:url+"#ocr-start-2-1"});
+  assert.equal(second.structuredContent.nextStart,3);
+  assert.deepEqual(calls.map(([jobs,p])=>[jobs[0],jobs.length,p]),[["正文图 1",6,false],["正文图 3",4,false]]);
+});
+
+test("repeat delays, refreshed comments, cache expiry and mismatched continuation",async()=>{
+  let now=0, pages=0, batches=0;
+  const read=sessionReader(async()=>{pages++;return album(1);},async()=>{
+    batches++;
+    return [{status:"ok",text:String(batches).repeat(700)}];
+  },()=>now);
+  const first=await read({url});
+  const more=url+first.structuredContent.moreText[0].fragment;
+  now=31000;
+  await read({url:more});
+  assert.deepEqual([pages,batches],[1,1]);
+  await read({url});
+  assert.deepEqual([pages,batches],[2,1]);
+  now=400000;
+  const stale=await read({url:more});
+  assert.deepEqual([pages,batches],[3,2]);
+  assert.match(stale.content[0].text,/顺序已变化/);
+  assert.doesNotMatch(stale.content[0].text,/22222/);
+});
+
+test("fresh page and image quotas roll over independently and cached OCR remains free",async()=>{
+  let now=0, pages=0, images=0;
+  const read=sessionReader(async()=>{pages++;return album(1);},async(jobs,{preview})=>{
+    images+=jobs.length;
+    return [preview ? {jpeg:"ok"} : {status:"ok",text:"一"}];
+  },()=>now);
+  for(let i=0;i<12;i++) await read({url:url+i});
+  const blocked=await read({url});
+  assert.equal(blocked._meta["xhs-reader/retryAfter"],60);
+  assert.equal(pages,12);
+  for(let i=0;i<59;i++) await read({url:url+11,source:"post"});
+  assert.equal((await read({url:url+11,source:"post"})).isError,true);
+  assert.equal(images,60);
+  assert.equal((await read({url:url+11})).isError,false);
+  now=60000;
+  assert.equal((await read({url,source:"post"})).isError,false);
+  assert.deepEqual([pages,images],[13,61]);
+});
+
+test("invalid continuation fragments fail before network access",async()=>{
+  let pages=0;
+  for(const hash of ["#text-0-501","#text-1-0","#text-1-99-x","#ocr-start-90000","#ocr-start-3-0"]) {
+    const r=await viewImages({url:url+hash},async()=>{pages++;return album(2);});
+    assert.equal(r.isError,true);
+  }
+  assert.equal(pages,0);
 });

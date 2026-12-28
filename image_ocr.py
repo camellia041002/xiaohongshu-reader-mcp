@@ -20,7 +20,7 @@ HOSTS = frozenset(
 ) | {"sns-web-i10.rednotecdn.com"}
 MAX_BYTES = 4 * 1024 * 1024
 MAX_PIXELS = 18_000_000
-MAX_TEXT = 2000
+MAX_TEXT = 20000
 
 
 def cdn_url(raw):
@@ -210,7 +210,7 @@ def main():
         os.nice(8)
     batch = json.loads(sys.stdin.buffer.readline(128 * 1024))
     preview = batch.get("preview") is True
-    urls = batch["urls"][:4 if preview else 12]
+    urls = batch["urls"][:4 if preview else 20]
     # Keep at most three downloads in flight, and decode one image at a time.
     with ThreadPoolExecutor(max_workers=3) as pool:
         pending = [pool.submit(download, url) for url in urls[:3]]
