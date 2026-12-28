@@ -129,7 +129,14 @@ test("personal HTTP MCP returns OCR first and one selected image for post and re
     return (await response.json()).result;
   };
   const normal=await rpc({url});
-  assert.equal(normal.structuredContent.text,normal.content[0].text);
+  if (process.env.XHS_MCP_STRUCTURED === "1") {
+    assert.equal(normal.structuredContent.text,normal.content[0].text);
+  } else {
+    assert.equal(normal.structuredContent,undefined);
+    assert.equal(normal._meta["xhs-reader/reading"].coverage.read,2);
+    assert.equal(normal._meta["xhs-reader/reading"].imageCount,3);
+  }
+  assert.match(normal.content[0].text,/## 正文配图[\s\S]*## 评论区[\s\S]*↳ 1-1[\s\S]*评论配图 1/);
   assert.deepEqual(normal.content.map(v=>v.type),["text"]);
   assert.match(normal.content[0].text,/可以主动挑相关的图[\s\S]*明天吃火锅/);
   assert.doesNotMatch(JSON.stringify(normal),/not-for-text/);

@@ -178,25 +178,43 @@ function commentDate(value) {
   });
 }
 
-function commentLine(item, isReply, names, label) {
+function accountId(user) {
+  const id = user?.userId ?? user?.user_id ?? user?.id;
+  return typeof id === "string" || Number.isSafeInteger(id) ? String(id).trim() : "";
+}
+
+function commentLine(item, number, names, authorId) {
+  const isReply = number.includes("-");
   const likes = countOf(item.likeViewCount ?? item.likeCount);
   const date = commentDate(item.time ?? item.createTime);
   const target = item.targetComment;
   const parentName = names.get(target?.id) || target?.user?.nickName || target?.user?.nickname;
-  const to = isReply && parentName ? ` → ${parentName}` : "";
-  const marker = Array.isArray(item.pictures) && item.pictures.length ? "【" + label.trim() + " · " + item.pictures.length + " 张图】" : "";
-  const message = marker + (item.content || (item.pictures?.length ? "[图片评论]" : "[无文字]"));
-  const suffix = [likes ? `${likes}赞` : "", date].filter(Boolean).join(" · ");
-  return `${isReply ? "  ↳" : "•"} ${displayName(item)}${to}: ${message}${suffix ? ` (${suffix})` : ""}\n`;
+  const to = isReply && parentName ? " → " + parentName : "";
+  const author = authorId && accountId(item.user ?? item.userInfo) === authorId ? "〔博主〕" : "";
+  const hasImage = Array.isArray(item.pictures) && item.pictures.length;
+  const message = String(item.content || (hasImage ? "[图片评论]" : "[无文字]"))
+    .replace(/\r?\n/g, isReply ? "\n      " : "\n   ");
+  const suffix = [likes ? likes + "赞" : "", date].filter(Boolean).join(" · ");
+  const prefix = isReply ? "   ↳ " + number + " " : number + ". ";
+  return prefix + displayName(item) + author + to + ": " + message + (suffix ? " (" + suffix + ")" : "") + "\n";
 }
 
-function formatComments(data, noteTotal, budget = COMMENT_BUDGET, pictures = []) {
+function formatComments(data, noteTotal, budget = COMMENT_BUDGET, pictures = [], authorId = "") {
   const roots = firstArray(data, data?.comments, data?.list);
   const total = countOf(data?.commentCount) ?? countOf(noteTotal);
   const rootTotal = countOf(data?.commentCountL1);
   const seen = new Set();
   let threads = 0, replies = 0, partialThreads = 0;
-  let body = "", clipped = false;
+  let used = 0, clipped = false;
+  // Bind images to the accepted row, never to substrings of untrusted text.
+  const rows = [];
+  function append(line, item, label, indent) {
+    const first = pictures.length;
+    addPictures(pictures, item.pictures, label);
+    rows.push({line, first, end:pictures.length, indent});
+    used += line.length;
+    if (item.id) seen.add(item.id);
+  }
   const isNew = (item) => item && typeof item === "object" && (!item.id || !seen.has(item.id));
   for (const root of roots) {
     if (!isNew(root)) continue;
@@ -205,31 +223,27 @@ function formatComments(data, noteTotal, budget = COMMENT_BUDGET, pictures = [])
     const names = new Map();
     if (root.id) names.set(root.id, displayName(root));
     const rootLabel = "评论 " + (threads + 1) + " ";
-    const header = commentLine(root, false, names, rootLabel);
+    const header = commentLine(root, String(threads + 1), names, authorId);
     // Reserve room for a per-thread count before deciding how many whole replies fit.
-    if (body.length + header.length + 64 > budget) { clipped = true; break; }
-    if (root.id) seen.add(root.id);
+    if (used + header.length + 64 > budget) { clipped = true; break; }
     threads++;
-    addPictures(pictures, root.pictures, rootLabel);
-    body += header;
+    append(header, root, rootLabel, "   ");
     let shown = 0;
     for (const child of children) {
       if (!isNew(child)) continue;
       const childLabel = rootLabel + "回复 " + (shown + 1) + " ";
-      const line = commentLine(child, true, names, childLabel);
-      if (body.length + line.length + 64 > budget) { clipped = true; break; }
-      if (child.id) {
-        names.set(child.id, displayName(child));
-        seen.add(child.id);
-      }
+      const line = commentLine(child, threads + "-" + (shown + 1), names, authorId);
+      if (used + line.length + 64 > budget) { clipped = true; break; }
+      if (child.id) names.set(child.id, displayName(child));
       shown++;
       replies++;
-      addPictures(pictures, child.pictures, childLabel);
-      body += line;
+      append(line, child, childLabel, "      ");
     }
     if (clipped || (expected !== null && shown < expected) || root.subCommentHasMore === true) {
       partialThreads++;
-      body += `  … 本楼回复已读 ${shown}/${expected ?? "未知"} 条，仍有未显示回复。\n`;
+      const line = "   … 本楼回复已读 " + shown + "/" + (expected ?? "未知") + " 条，仍有未显示回复。\n";
+      rows.push({line, first:0, end:0});
+      used += line.length;
     }
     if (clipped) break;
   }
@@ -238,17 +252,33 @@ function formatComments(data, noteTotal, budget = COMMENT_BUDGET, pictures = [])
     (rootTotal !== null && threads < rootTotal) || (total !== null && read < total);
   const partial = more || partialThreads > 0 || clipped;
   const coverage = { read, total, threads, rootTotal, replies, partialThreads, clipped, partial };
-  const rootCount = rootTotal === null ? threads : `${threads}/${rootTotal}`;
-  let summary = `评论已读 ${read}/${total ?? "未知"} 条（主评论 ${rootCount}，回复 ${replies}）`;
+  const rootCount = rootTotal === null ? threads : threads + "/" + rootTotal;
+  let summary = "评论已读 " + read + "/" + (total ?? "未知") + " 条（主评论 " + rootCount + "，回复 " + replies + "）";
   if (partial) {
     summary += "，仅部分可见。";
     if (clipped) summary += "已达到输出长度限制。";
-    if (partialThreads) summary += `有 ${partialThreads} 个楼层的回复未读全。`;
-    summary += "查找新留言时，请在原帖加载其余评论并展开回复。";
+    if (partialThreads) summary += "有 " + partialThreads + " 个楼层的回复未读全。";
   } else if (total === null || read !== total) {
     summary += "，无法确定是否已读全。";
   }
-  return { text: `\n\n---\n${summary}\n${body ? "评论：\n" + body : ""}`, coverage };
+  function render(ocr) {
+    let text = "## 评论区\n" + summary + "\n";
+    for (const {line, first, end, indent} of rows) {
+      text += line;
+      if (!ocr) continue;
+      for (let i = first; i < end; i++) {
+        const part = ocr.get(pictures[i]);
+        if (!part) {
+          const range = (i + 1) + (end > i + 1 ? "–" + end : "");
+          text += indent + "[评论配图 " + range + " 本批未读]\n";
+          break;
+        }
+        text += indent + part.replaceAll("\n", "\n" + indent) + "\n";
+      }
+    }
+    return text;
+  }
+  return {text:render(), coverage, render};
 }
 
 function getNote(state) {
@@ -282,18 +312,38 @@ function formatNote(state, pictures = {body: [], comments: []}, supplement = fal
   }
 
   addPictures(pictures.body, imageList, noteType === "video" ? "视频封面" : "正文");
-  const comments = formatComments(commentData, note.interactInfo?.commentCount, COMMENT_BUDGET, pictures.comments);
-  const commentCount = comments.coverage.total ?? note.interactInfo?.commentCount ?? "未知";
+  const comments = formatComments(commentData, note.interactInfo?.commentCount, COMMENT_BUDGET,
+    pictures.comments, accountId(note.user ?? note.userInfo));
+  let heading = "# " + title + "\n" + user;
+  if (time) heading += " · " + time;
+  heading += "\n点赞 " + likes + " · 收藏 " + collects;
+  if (noteType === "video") heading += " · 视频帖（仅返回文字与封面信息）";
+  heading += "\n\n## 正文\n" + (desc || "（无正文文字）");
 
-  let text = `📕 ${title}\n👤 ${user}`;
-  if (time) text += ` · ${time}`;
-  text += `\n❤️ ${likes} ⭐ ${collects} 💬 ${commentCount}`;
-  if (noteType === "video") text += " 🎬 视频帖（仅返回文字与封面信息）";
-  text += `\n\n${desc}`;
-  if (imageList.length > 0) text += `\n\n(共 ${imageList.length} 张图片)`;
-  text = supplement ? comments.text : text + comments.text;
-  return { text, noteId: note.noteId || "", title, coverage: comments.coverage };
+  function render(ocr, info = "") {
+    const sections = supplement ? [] : [heading];
+    if (info) sections.push(info);
+    if (!supplement && imageList.length) {
+      const label = noteType === "video" ? "视频封面" : "正文配图";
+      const lines = ["## " + label + "（" + imageList.length + " 张）"];
+      if (ocr) {
+        for (let i = 0; i < pictures.body.length; i++) {
+          const part = ocr.get(pictures.body[i]);
+          if (!part) {
+            lines.push("[另有 " + (pictures.body.length - i) + " 张本批未读]");
+            break;
+          }
+          lines.push(part);
+        }
+      }
+      sections.push(lines.join("\n\n"));
+    }
+    sections.push(comments.render(ocr));
+    return sections.join("\n\n").trimEnd();
+  }
+  return {text:render(), noteId:note.noteId || "", title, coverage:comments.coverage, render};
 }
+
 
 async function loadPage(value) {
   const initialUrl = normalizeInputUrl(value);

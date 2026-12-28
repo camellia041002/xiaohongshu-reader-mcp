@@ -8,6 +8,7 @@ services:
     environment:
       XHS_API_KEY: ${XHS_API_KEY:?Run sh deploy.sh first}
       XHS_CHATGPT_LINK_ID: ${XHS_CHATGPT_LINK_ID:-}
+      XHS_MCP_STRUCTURED: ${XHS_MCP_STRUCTURED:-0}
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m

@@ -74,7 +74,7 @@ export function formatOcrRows(jobs, results) {
     const row = results[i] || {};
     const value = row.status === "ok" && typeof row.text === "string" && row.text.trim();
     if (value) count++;
-    const quoted = String(value || flags[row.status] || flags.failed)
+    const quoted = String(value || (row.status === "ok" ? flags.blank : flags[row.status]) || flags.failed)
       .split(/\r?\n/).map((line) => "│ " + line).join("\n");
     return "【" + job.label + "】\n" + quoted;
   });

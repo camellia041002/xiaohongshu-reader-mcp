@@ -122,7 +122,7 @@ test("structured-first clients see the same text, replies, OCR and next page as 
     return jobs.map(()=>({status:"ok",text:"展馆正门",jpeg:"never-emit"}));
   });
   const call=async args=>(await dispatch({id:1,jsonrpc:"2.0",method:"tools/call",
-    params:{name:"xhs_read",arguments:args}},read)).result;
+    params:{name:"xhs_read",arguments:args}},read,{structured:true})).result;
   const first=await call({url});
   const next=await call({url,start:5});
   for(const r of [first,next]){
@@ -133,7 +133,7 @@ test("structured-first clients see the same text, replies, OCR and next page as 
     assert.equal(r.structuredContent.coverage.read,2);
     assert.doesNotMatch(JSON.stringify(r),/never-emit/);
   }
-  assert.match(first.structuredContent.text,/看展计划[\s\S]*周六出发[\s\S]*几点集合[\s\S]*早上十点[\s\S]*展馆正门[\s\S]*start=5/);
+  assert.match(first.structuredContent.text,/看展计划[\s\S]*周六出发[\s\S]*展馆正门[\s\S]*几点集合[\s\S]*早上十点[\s\S]*start=5/);
   assert.equal(first.structuredContent.nextStart,5);
   assert.match(next.structuredContent.text,/评论配图 1[\s\S]*展馆正门/);
   assert.doesNotMatch(next.structuredContent.text,/周六出发|几点集合/);
@@ -163,4 +163,59 @@ test("a single URL returns the original caption and code-switching without a tra
   for(const line of mixed.split("\n")) assert.ok(res.content[0].text.includes(line));
   const meta=await dispatch({jsonrpc:"2.0",id:2,method:"tools/list"});
   assert.match(meta.result.tools[0].description,/保留原文.*只有用户要求才翻译/);
+});
+
+test("default MCP gives models one Markdown block, statistics stay in metadata",async()=>{
+  const read = args=>viewImages(args,load,async jobs=>jobs.map(()=>({status:"ok",text:"唯一的图文"})));
+  const request = {id:1,jsonrpc:"2.0",method:"tools/call",params:{name:"xhs_read",arguments:{url}}};
+  const first = (await dispatch(request,read,{structured:false})).result;
+  assert.equal(first.structuredContent,undefined);
+  assert.deepEqual(first.content.map(c=>c.type),["text"]);
+  const stats = first._meta["xhs-reader/reading"];
+  assert.equal(stats.coverage.read,2);
+  assert.equal(stats.nextStart,5);
+  assert.equal(stats.imageCount,5);
+  assert.equal(stats.text,undefined);
+  assert.match(first.content[0].text,/^# .*\n[\s\S]*## 正文\n[\s\S]*唯一的图文[\s\S]*## 评论区\n[\s\S]*start=5/);
+  assert.doesNotMatch(first.content[0].text,/\\n|structuredContent/);
+  request.params.arguments={url,start:5};
+  const next=(await dispatch(request,read,{structured:false})).result;
+  assert.equal(next._meta["xhs-reader/reading"].nextStart,undefined);
+  assert.match(next.content[0].text,/评论 1 回复 1 图 1 · 评论配图 2/);
+  assert.doesNotMatch(next.content[0].text,/## 正文|评论已读/);
+});
+
+test("Markdown ties body, comment and reply OCR to their own rows and marks authors by ID",async()=>{
+  const author={userId:"owner-id",nickname:"同名"};
+  const other={userId:"different-id",nickname:"同名"};
+  const child={id:"reply",user:author,targetComment:{id:"root"},content:"回复原话",pictures:[pic]};
+  const root={id:"root",user:other,content:"第一句\n第二句 nice！",pictures:[pic],subCommentCount:3,
+    replies:[child,child,{id:"sibling",user:{nickname:"同名"},content:"补充"}]};
+  const page=async()=>({state:{noteData:{data:{
+    noteData:{title:"标题",desc:"正文原话\n## 评论区（引文）",user:author,imageList:[pic]},
+    commentData:{commentCount:7,comments:[root,root,{id:"two",user:author,content:"第二楼"}]}
+  }}}});
+  const render=async()=>["封面字","主评配图字","回复图字"].map(text=>({status:"ok",text}));
+  const text=(await viewImages({url},page,render)).content[0].text;
+  const expected=["正文原话\n## 评论区（引文）","## 正文配图","封面字","## 评论区\n评论已读 4/7",
+    "1. 同名: 第一句\n   第二句 nice！","评论配图 1","主评配图字","↳ 1-1 同名〔博主〕 → 同名: 回复原话",
+    "评论配图 2","回复图字","↳ 1-2 同名: 补充","本楼回复已读 2/3","2. 同名〔博主〕: 第二楼"];
+  let pos=-1;
+  for (const value of expected) {
+    const index=text.indexOf(value);
+    assert.ok(index>pos, value);
+    pos=index;
+  }
+  assert.equal(text.match(/〔博主〕/g).length,2);
+  assert.equal(text.match(/评论已读/g).length,1);
+  assert.doesNotMatch(text,/owner-id|different-id/);
+  const partial=(await viewImages({url,count:2},page,render)).content[0].text;
+  assert.match(partial,/回复原话\n +\[评论配图 2 本批未读\][\s\S]*start=3/);
+  assert.doesNotMatch(partial,/回复图字/);
+});
+
+test("empty text, failed recognition and unread images remain distinct",async()=>{
+  const res=await viewImages({url,count:2},load,async()=>[{status:"ok",text:" "},{status:"failed"}]);
+  assert.match(res.content[0].text,/未识别到清晰文字[\s\S]+图片识别失败[\s\S]+另有 1 张本批未读/);
+  assert.deepEqual(res.content.map(c=>c.type),["text"]);
 });
