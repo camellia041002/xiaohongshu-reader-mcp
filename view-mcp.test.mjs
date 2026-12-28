@@ -162,7 +162,7 @@ test("a single URL returns the original caption and code-switching without a tra
   assert.match(res.content[0].text,/我好开心/);
   for(const line of mixed.split("\n")) assert.ok(res.content[0].text.includes(line));
   const meta=await dispatch({jsonrpc:"2.0",id:2,method:"tools/list"});
-  assert.match(meta.result.tools[0].description,/保留原文.*只有用户要求才翻译/);
+  assert.match(meta.result.tools[0].description,/保留原文.*对方提出要求时再翻译/);
 });
 
 test("default MCP gives models one Markdown block, statistics stay in metadata",async()=>{
@@ -218,4 +218,24 @@ test("empty text, failed recognition and unread images remain distinct",async()=
   const res=await viewImages({url,count:2},load,async()=>[{status:"ok",text:" "},{status:"failed"}]);
   assert.match(res.content[0].text,/未识别到清晰文字[\s\S]+图片识别失败[\s\S]+另有 1 张本批未读/);
   assert.deepEqual(res.content.map(c=>c.type),["text"]);
+});
+
+test("numbering follows each page and the matching hint appears once with visible comments",async()=>{
+  const tools=(await dispatch({id:2,jsonrpc:"2.0",method:"tools/list"})).result.tools;
+  assert.match(tools[0].description,/评论顺序.*对方.*App.*昵称或原话.*对方提出要求时再翻译/);
+  const a={id:"a",user:{nickname:"南风"},content:"去哪家？"};
+  const b={id:"b",user:{nickname:"小禾"},content:"好消息！"};
+  const read=async comments=>{
+    const state={noteData:{data:{noteData:{desc:"周末"},commentData:{comments,commentCount:4}}}};
+    return (await viewImages({url},async()=>({state}))).content[0].text;
+  };
+  const first=await read([a,b]);
+  const other=await read([b,a]);
+  assert.match(first,/1\. 南风: 去哪家？\n2\. 小禾: 好消息！/);
+  assert.match(other,/1\. 小禾: 好消息！\n2\. 南风: 去哪家？/);
+  for (const text of [first,other]) {
+    assert.match(text,/评论已读 2\/4[^\n]*\n评论编号按本次读取顺序排列，可能和对方看到的不同。.*昵称或原话核对。\n1\./);
+    assert.equal(text.match(/评论编号按本次读取顺序排列/g).length,1);
+  }
+  assert.doesNotMatch(await read([]),/评论编号按本次读取顺序排列/);
 });

@@ -263,6 +263,7 @@ function formatComments(data, noteTotal, budget = COMMENT_BUDGET, pictures = [],
   }
   function render(ocr) {
     let text = "## 评论区\n" + summary + "\n";
+    if (threads) text += "评论编号按本次读取顺序排列，可能和对方看到的不同。聊到具体评论时，可以用昵称或原话核对。\n";
     for (const {line, first, end, indent} of rows) {
       text += line;
       if (!ocr) continue;
@@ -297,7 +298,7 @@ function formatNote(state, pictures = {body: [], comments: []}, supplement = fal
   const title = note.title || "(无标题)";
   const desc = note.desc || "";
   const noteType = note.type || "unknown";
-  const user = note.user?.nickName || note.user?.nickname || "未知用户";
+  const user = note.user?.nickName || note.user?.nickname || "作者昵称未显示";
   const time = note.time
     ? new Date(note.time).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
     : "";
