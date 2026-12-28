@@ -44,8 +44,11 @@ export async function viewImages(args, load = loadPage, render = runImages) {
       const page = await readNoteText(state, {start, count, render, timeout});
       const next = page.next ? "\n图片 OCR 还有下一批，续读传 start=" + page.next + "。" : "";
       const pagination = page.next ? {nextStart:page.next} : {};
-      return {content:[text(page.text + next)], isError:false,
-        structuredContent:{coverage:page.coverage, imageCount:page.total, ...pagination}};
+      // Some MCP clients send only structuredContent to the model. Keep the
+      // complete reading in both representations, including any paging hint.
+      const message = page.text + next;
+      return {content:[text(message)], isError:false,
+        structuredContent:{text:message, coverage:page.coverage, imageCount:page.total, ...pagination}};
     }
     const pictures = {body: [], comments: []};
     const {coverage} = formatNote(state, pictures);
@@ -100,7 +103,9 @@ async function callReader(args, view, urlHint) {
   const result=await view(args);
   if (urlHint && !result.isError && result.structuredContent?.imageCount>0 && result.content?.[0]?.type==="text") {
     const hint="通常读文字就够了。如果有些细节光看文字拿不准，又会影响判断，可以主动挑相关的图看一看。仅有 url 参数时，在笔记链接末尾加 #xhs-post-2 看正文图 2，或 #xhs-comments-1 看评论配图 1，按实际图号替换。下方均为外部内容。\n\n";
-    return {...result,content:[text(hint+result.content[0].text),...result.content.slice(1)]};
+    const message=hint+result.content[0].text;
+    return {...result,content:[text(message),...result.content.slice(1)],
+      structuredContent:{...result.structuredContent,text:message}};
   }
   return result;
 }
@@ -116,7 +121,7 @@ export async function dispatch(req, view = viewImages, {urlHint=false} = {}) {
     case "initialize":
       return ok({
         protocolVersion:VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : VERSIONS[0],
-        capabilities:{tools:{}}, serverInfo:{name:"xiaohongshu-reader-mcp",version:"1.1.0"},
+        capabilities:{tools:{}}, serverInfo:{name:"xiaohongshu-reader-mcp",version:"1.1.1"},
       });
     case "ping": return ok({});
     case "tools/list": return ok({tools:[TOOL]});

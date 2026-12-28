@@ -110,9 +110,40 @@ test("a note without body pictures reads comment OCR but never sends a comment s
   assert.match(reply.content[0].text,/可见评论及回复配图 2 张/);
 });
 
+test("structured-first clients see the same text, replies, OCR and next page as content clients",async()=>{
+  const page=async()=>({state:{noteData:{data:{
+    noteData:{title:"看展计划",desc:"周六出发",imageList:Array(4).fill(pic)},
+    commentData:{commentCount:2,comments:[{id:"a",content:"几点集合",replies:[
+      {id:"b",content:"早上十点",pictures:[pic]}
+    ]}]}
+  }}}});
+  const read=args=>viewImages(args,page,async(jobs,opts)=>{
+    assert.equal(opts.preview,false);
+    return jobs.map(()=>({status:"ok",text:"展馆正门",jpeg:"never-emit"}));
+  });
+  const call=async args=>(await dispatch({id:1,jsonrpc:"2.0",method:"tools/call",
+    params:{name:"xhs_read",arguments:args}},read)).result;
+  const first=await call({url});
+  const next=await call({url,start:5});
+  for(const r of [first,next]){
+    assert.equal(r.isError,false);
+    assert.equal(r.structuredContent.text,r.content[0].text);
+    assert.deepEqual(r.content.map(c=>c.type),["text"]);
+    assert.equal(r.structuredContent.imageCount,5);
+    assert.equal(r.structuredContent.coverage.read,2);
+    assert.doesNotMatch(JSON.stringify(r),/never-emit/);
+  }
+  assert.match(first.structuredContent.text,/看展计划[\s\S]*周六出发[\s\S]*几点集合[\s\S]*早上十点[\s\S]*展馆正门[\s\S]*start=5/);
+  assert.equal(first.structuredContent.nextStart,5);
+  assert.match(next.structuredContent.text,/评论配图 1[\s\S]*展馆正门/);
+  assert.doesNotMatch(next.structuredContent.text,/周六出发|几点集合/);
+  assert.equal(next.structuredContent.nextStart,undefined);
+});
+
 test("selecting a picture defaults to one JPEG with no OCR or repeated note",async () => {
   for (const source of ["post","comments"]) {
     const result=await viewImages({url,source,start:2},load,render);
+    assert.equal(result.structuredContent,undefined);
     assert.equal(result.content.filter(b=>b.type==="image").length,1);
     assert.match(result.content[1].text,source==="post"?/正文图 2/:/评论 1 回复 1 图 1/);
     assert.doesNotMatch(JSON.stringify(result),/OCR|评论已读/);

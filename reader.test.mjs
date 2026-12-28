@@ -129,6 +129,7 @@ test("personal HTTP MCP returns OCR first and one selected image for post and re
     return (await response.json()).result;
   };
   const normal=await rpc({url});
+  assert.equal(normal.structuredContent.text,normal.content[0].text);
   assert.deepEqual(normal.content.map(v=>v.type),["text"]);
   assert.match(normal.content[0].text,/可以主动挑相关的图[\s\S]*明天吃火锅/);
   assert.doesNotMatch(JSON.stringify(normal),/not-for-text/);
