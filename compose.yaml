@@ -9,6 +9,9 @@ services:
       XHS_API_KEY: ${XHS_API_KEY:?Run sh deploy.sh first}
       XHS_CHATGPT_LINK_ID: ${XHS_CHATGPT_LINK_ID:-}
       XHS_MCP_STRUCTURED: ${XHS_MCP_STRUCTURED:-0}
+      MCP_UPDATE_CHECK: ${MCP_UPDATE_CHECK:-1}
+    volumes:
+      - update-cache:/home/reader/.cache/xiaohongshu-reader-mcp
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
@@ -17,3 +20,5 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 128
+volumes:
+  update-cache:

@@ -4,10 +4,18 @@
 
 **[下载安装包（含 OCR 模型）](https://github.com/camellia041002/xiaohongshu-reader-mcp/releases/latest) · [本机安装](#local) · [VPS 部署](#vps) · [接入 ChatGPT](#chatgpt) · [接入 MCP 或 API](#connect) · [看懂评论数量](#comments)**
 
-**v1.3.0 更新**　发一条链接，默认优先识别整组正文图。十张图会放在同一批里，长图先给一段文字，需要时可以只接着读那一张。默认不发送实图。[查看续读和小内存设置](#image-text)
+**v1.4.0 · 让小机知道有新版**　装上这一版后，今后有新的正式安装包，小机读帖时就能收到一条更新提示。是否升级由你决定。旧版需要先手动更新一次。
 
-- 本机已安装旧版时，下载新版压缩包，退出阅读器后，将 `server.mjs`、`illustrated.mjs`、`images.mjs`、`image_ocr.py`、`http.mjs`、`view-mcp.mjs` 和 `package.json` 一起覆盖到原安装目录，重新连接 MCP。已经装好的 OCR 不用重装。
+- 本机已安装旧版时，下载新版压缩包，退出阅读器后，将 `server.mjs`、`illustrated.mjs`、`images.mjs`、`image_ocr.py`、`http.mjs`、`view-mcp.mjs`、`update-notice.mjs` 和 `package.json` 一起覆盖到原安装目录，重新连接 MCP。已经装好的 OCR 不用重装。
 - 远程部署时，保留原来的 `.env`，更新项目文件后在项目目录运行 `sh deploy.sh`，再重新连接。原来的密钥和已启用的私人链接可以继续使用。
+
+### 提醒怎么工作
+
+普通 MCP 读帖成功后，阅读器最多每 24 小时向 GitHub 查询一次本仓库的最新正式发布。只查公开版本，不发送笔记链接、正文、聊天或访问密钥。与其他联网请求一样，GitHub 可以看到发起请求的出口 IP。检查失败会跳过提示，阅读结果照常返回。不会自动下载安装。
+
+同一份缓存中，每个新版本只提示一次。多位助手共用同一服务时，先读到的助手会收到提示，是否转告取决于助手。选图、续读和普通 API 不插入提示。本机在个人目录的 `.cache/xiaohongshu-reader-mcp` 下保存检查时间和版本号，Docker 使用独立数据卷。清空缓存后可能再次提醒。想关闭时，在 MCP 启动环境或 Docker 的 `.env` 中设置 `MCP_UPDATE_CHECK=0` 并重启服务。
+
+发一条链接，默认优先识别整组正文图。十张图会放在同一批里，长图先给一段文字，需要时可以只接着读那一张。默认不发送实图。[查看续读和小内存设置](#image-text)
 
 | 你想怎么用 | 选哪条路 | 需要准备 |
 | --- | --- | --- |

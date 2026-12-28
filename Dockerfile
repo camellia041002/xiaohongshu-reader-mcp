@@ -4,6 +4,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libatomic1 libgomp1 ca-certificates \
     && rm -rf /var/lib/apt/lists/* && useradd --uid 10001 --create-home reader
 WORKDIR /app
+RUN install -d -o reader -g reader -m 700 /home/reader/.cache/xiaohongshu-reader-mcp
 ENV PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1 XHS_HOST=0.0.0.0
 COPY requirements.txt image_ocr.py *.mjs LICENSE THIRD_PARTY.md ./
 COPY vendor/ ./vendor/

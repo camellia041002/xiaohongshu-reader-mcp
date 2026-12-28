@@ -1,4 +1,5 @@
 import {createSession, readNoteText, textSelector} from "./illustrated.mjs";
+import {readerUpdates, VERSION} from "./update-notice.mjs";
 // The stdio entry point and HTTP transport share the same tool.
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
@@ -128,7 +129,12 @@ function forClient(result, structured) {
   return {...reply, _meta:{...reply._meta, "xhs-reader/reading":stats}};
 }
 
-export async function dispatch(req, view = viewImages, {urlHint=false, structured=process.env.XHS_MCP_STRUCTURED === "1"} = {}) {
+const checkUpdates = readerUpdates();
+
+export async function dispatch(req, view = viewImages, {
+  urlHint=false, structured=process.env.XHS_MCP_STRUCTURED === "1",
+  updates = view === viewImages ? checkUpdates : undefined,
+} = {}) {
   if (!req || typeof req !== "object" || req.jsonrpc !== "2.0" || typeof req.method !== "string") {
     return {jsonrpc:"2.0",id:null,error:{code:-32600,message:"Invalid request"}};
   }
@@ -139,13 +145,27 @@ export async function dispatch(req, view = viewImages, {urlHint=false, structure
     case "initialize":
       return ok({
         protocolVersion:VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : VERSIONS[0],
-        capabilities:{tools:{}}, serverInfo:{name:"xiaohongshu-reader-mcp",version:"1.3.0"},
+        capabilities:{tools:{}}, serverInfo:{name:"xiaohongshu-reader-mcp",version:VERSION},
       });
     case "ping": return ok({});
     case "tools/list": return ok({tools:[TOOL]});
-    case "tools/call":
+    case "tools/call": {
       if (params?.name !== TOOL.name) return {jsonrpc:"2.0",id,error:{code:-32602,message:"Unknown tool"}};
-      return ok(forClient(await callReader(params.arguments,view,urlHint), structured));
+      const reply = await callReader(params.arguments,view,urlHint);
+      // Only an ordinary first read can consume the notice. Keep /read,
+      // previews, continuations, failures and the actual note data unchanged.
+      if (updates && !reply.isError && reply.structuredContent?.text &&
+          reply.content?.[0]?.type === "text" && (params.arguments?.start ?? 1) === 1 &&
+          !/#(?:text-|ocr-)/.test(params.arguments?.url)) {
+        const notice = await updates();
+        if (notice) {
+          const message = notice.text + "\n\n" + reply.content[0].text;
+          return ok(forClient({...reply,content:[text(message),...reply.content.slice(1)],
+            structuredContent:{...reply.structuredContent,text:message}}, structured));
+        }
+      }
+      return ok(forClient(reply, structured));
+    }
     default: return {jsonrpc:"2.0",id,error:{code:-32601,message:"Method not found"}};
   }
 }
